@@ -1,0 +1,151 @@
+name: Build ZTE HX5-FM1Pro initramfs
+
+on:
+  workflow_dispatch:
+    inputs:
+      wifi_backend:
+        description: 'Wi-Fi backend for MT7916'
+        required: true
+        default: mt76
+        type: choice
+        options:
+          - mt76
+          - mtwifi
+  push:
+    branches:
+      - 'hx5-fm1pro-**'
+    paths:
+      - '.github/workflows/build-hx5-fm1pro-initramfs.yml'
+      - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-hx5-fm1pro.dts'
+      - 'target/linux/zte/image/boards/community/zte_hx5-fm1pro.mk'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/build-hx5-fm1pro-initramfs.yml'
+      - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-hx5-fm1pro.dts'
+      - 'target/linux/zte/image/boards/community/zte_hx5-fm1pro.mk'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hx5-fm1pro-initramfs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build 64-bit FIT initramfs (conf@132SG)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DEVICE: zte_hx5-fm1pro
+      WIFI_BACKEND: ${{ inputs.wifi_backend || 'mt76' }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            binutils bison build-essential ca-certificates ccache cmake cpio \
+            curl device-tree-compiler file flex gawk gettext git libncurses-dev \
+            libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev \
+            libz-dev lld llvm ninja-build patch perl pkgconf python3 \
+            python3-docutils python3-pip python3-ply python3-pyelftools \
+            rsync squashfs-tools unzip wget xz-utils zlib1g-dev zstd
+
+      - name: Cache downloads and ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            dl
+            .ccache
+          key: zwrt-hx5-fm1pro-build-${{ hashFiles('feeds.conf.default', '.github/workflows/build-hx5-fm1pro-initramfs.yml') }}-${{ github.sha }}
+          restore-keys: |
+            zwrt-hx5-fm1pro-build-${{ hashFiles('feeds.conf.default', '.github/workflows/build-hx5-fm1pro-initramfs.yml') }}-
+            zwrt-hx5-fm1pro-build-
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure HX5-FM1Pro initramfs build
+        run: |
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
+          CONFIG_CCACHE=y
+          EOF
+          if [ "$WIFI_BACKEND" = "mt76" ]; then
+            cat >> .config <<EOF
+          CONFIG_PACKAGE_kmod-mt7915e=y
+          CONFIG_PACKAGE_kmod-mt7916-firmware=y
+          CONFIG_PACKAGE_wpad-openssl=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+          elif [ "$WIFI_BACKEND" = "mtwifi" ]; then
+            cat >> .config <<EOF
+          CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y
+          CONFIG_PACKAGE_zte-mtwifi-support=y
+          EOF
+          else
+            echo "Unsupported Wi-Fi backend: $WIFI_BACKEND" >&2
+            exit 1
+          fi
+          make defconfig
+          grep -q "^CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y$" .config
+          grep -q "^CONFIG_TARGET_ROOTFS_INITRAMFS=y$" .config
+          grep -q "^CONFIG_PACKAGE_kmod-zte-npu=y$" .config
+          grep -q "^CONFIG_PACKAGE_kmod-zte-npu-pon=y$" .config
+          echo "Configured ${DEVICE} with Wi-Fi backend ${WIFI_BACKEND}"
+
+      - name: Download sources
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+
+      - name: Build firmware
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Verify initramfs FIT
+        run: |
+          BIN_DIR="bin/targets/zte/zx279133"
+          ITB=$(find "$BIN_DIR" -maxdepth 1 -type f -name "*${DEVICE}-initramfs.itb" -print -quit)
+          test -n "$ITB" || { echo "No ${DEVICE} initramfs.itb produced" >&2; exit 1; }
+          test -s "$ITB"
+          strings "$ITB" | grep -q "conf@132SG"
+          strings "$ITB" | grep -q "zx279132-zte-hx5-fm1pro"
+          echo "ITB_PATH=$ITB" >> "$GITHUB_ENV"
+          echo "ITB_NAME=$(basename "$ITB")" >> "$GITHUB_ENV"
+          ls -lh "$ITB"
+
+      - name: Upload initramfs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-hx5-fm1pro-initramfs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.ITB_PATH }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "### ZWRT HX5-FM1Pro initramfs build"
+            echo ""
+            echo "- Device: \`${DEVICE}\`"
+            echo "- Wi-Fi backend: \`${WIFI_BACKEND}\`"
+            echo "- Expected artifact: \`*${DEVICE}-initramfs.itb\`"
+            echo "- FIT configuration: \`conf@132SG\` (64-bit load/entry)"
+            echo "- Trigger: \`${{ github.event_name }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
