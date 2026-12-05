@@ -120,11 +120,18 @@ jobs:
       - name: Verify initramfs FIT
         run: |
           BIN_DIR="bin/targets/zte/zx279133"
+          echo "::group::Generated images"
+          ls -lh "$BIN_DIR" || true
+          echo "::endgroup::"
           ITB=$(find "$BIN_DIR" -maxdepth 1 -type f -name "*${DEVICE}-initramfs.itb" -print -quit)
           test -n "$ITB" || { echo "No ${DEVICE} initramfs.itb produced" >&2; exit 1; }
           test -s "$ITB"
+          # FIT node name is set by DEVICE_DTS_CONFIG; do not assume a DTS basename
+          # was embedded by mkits.sh (the DTS filename is not stored in the .itb).
           strings "$ITB" | grep -q "conf@132SG"
-          strings "$ITB" | grep -q "zx279132-zte-hx5-fm1pro"
+          strings "$ITB" | grep -q "zte,hx5-fm1pro"
+          strings "$ITB" | grep -q "ZTE ZXHN HX5-FM1Pro"
+          strings "$ITB" | grep -q "initrd"
           echo "ITB_PATH=$ITB" >> "$GITHUB_ENV"
           echo "ITB_NAME=$(basename "$ITB")" >> "$GITHUB_ENV"
           ls -lh "$ITB"
