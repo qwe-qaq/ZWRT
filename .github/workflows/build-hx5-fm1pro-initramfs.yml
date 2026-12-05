@@ -16,6 +16,7 @@ on:
       - 'hx5-fm1pro-**'
     paths:
       - '.github/workflows/build-hx5-fm1pro-initramfs.yml'
+      - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132.dtsi'
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-hx5-fm1pro.dts'
       - 'target/linux/zte/image/boards/community/zte_hx5-fm1pro.mk'
   pull_request:
@@ -23,6 +24,7 @@ on:
       - master
     paths:
       - '.github/workflows/build-hx5-fm1pro-initramfs.yml'
+      - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132.dtsi'
       - 'target/linux/zte/files/arch/arm64/boot/dts/zte/zx279132-zte-hx5-fm1pro.dts'
       - 'target/linux/zte/image/boards/community/zte_hx5-fm1pro.mk'
 

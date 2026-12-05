@@ -207,7 +207,7 @@
 		};
 
 		pinctrl: pinctrl@10e20000 {
-			compatible = "zte,zx279132-pinctrl";
+			compatible = "zte,zx279132-pinctrl", "zte,zx279133-pinctrl";
 			reg = <0x0 0x10e20000 0x0 0x1000>;
 
 			spifc_pins: spifc-pins {
