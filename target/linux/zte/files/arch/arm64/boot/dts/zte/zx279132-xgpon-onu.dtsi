@@ -127,8 +127,12 @@
 		compatible = "zte,zx279132-pon", "zte,zx279133-pon",
 			     "zte,zx279133-sg351-pon";
 		interrupts = <GIC_SPI 7 IRQ_TYPE_LEVEL_HIGH>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&pon_ben_pins>;
+		/*
+		 * ZX279132 PON BEN is p2-3; the generic pinctrl driver only
+		 * implements pon_ben on p2-2 (the ZX279133 pin). The ZX279132
+		 * PON driver clears p2-3 mux in its own init path, so do not
+		 * request an unsupported pinctrl state here.
+		 */
 		status = "okay";
 		/* Board-specific txp-gpios / opsd-gpios belong in each board .dts. */
 	};

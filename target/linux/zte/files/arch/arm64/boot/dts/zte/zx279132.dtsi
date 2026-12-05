@@ -413,8 +413,14 @@
 				 <&lsp1_clk ZX279133_LSP1_CLK_MDIO0_WCLK>;
 			clock-names = "pclk", "wclk";
 			resets = <&lsp1_clk ZX279133_LSP1_RESET_MDIO0>;
-			pinctrl-names = "default";
-			pinctrl-0 = <&mdio0_pins>;
+			/*
+			 * ZX279132 boots with MDIO pins already muxed by the OEM
+			 * chain. The ZWRT pinctrl driver only implements the
+			 * ZX279133 spifc/pwm/i2c0/pon_ben functions, so referencing
+			 * mdio0_pins (function "mdio0") here makes mdio0 fail to
+			 * bind with -EINVAL. Keep the bus independent of pinctrl,
+			 * exactly like zx279133.dtsi.
+			 */
 			#address-cells = <1>;
 			#size-cells = <0>;
 			status = "disabled";
@@ -427,8 +433,7 @@
 				 <&lsp1_clk ZX279133_LSP1_CLK_MDIO1_WCLK>;
 			clock-names = "pclk", "wclk";
 			resets = <&lsp1_clk ZX279133_LSP1_RESET_MDIO1>;
-			pinctrl-names = "default";
-			pinctrl-0 = <&mdio1_pins>;
+			/* See mdio0: no pinctrl state for MDIO on ZX279132. */
 			#address-cells = <1>;
 			#size-cells = <0>;
 			status = "disabled";
@@ -446,8 +451,13 @@
 			assigned-clock-parents =
 				<&topcrm ZX279133_TOPCRM_CLK_LSP1_25M>;
 			clock-frequency = <100000>;
-			pinctrl-names = "default";
-			pinctrl-0 = <&i2c0_pins>;
+			/*
+			 * ZX279132 hardware i2c0 is on p0-7/p0-8, but the ZWRT
+			 * pinctrl driver only exposes p0-6/p0-7 for its "i2c0"
+			 * function. The ZX279132 PON driver already clears the
+			 * p0-7/p0-8 mux bits when it initialises, so leave the
+			 * generic pinctrl state off here.
+			 */
 			#address-cells = <1>;
 			#size-cells = <0>;
 			status = "disabled";
