@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for ZTE ZXHN F7615MV30 (vid=83 / 0x53)
+ *
+ * Board facts below are taken from the running OEM unit (Linux 5.4.196,
+ * uname -n = "F7615MV30") and its full 256 MiB SPI-NAND backup:
+ *   - /sys/firmware/fdt (stock DTB, 40960 bytes) decoded node by node
+ *   - /proc/mtd, /proc/iomem, /proc/cmdline, dmesg
+ *   - mtd3 "parameter tags", mtd4 "wlan" (JFFS2: caldata/paramtag/result.txt)
+ *
+ *  - SoC:      ZTE ZXIC ZX279133 (dual Cortex-A53), ttyAMA0 @ 115200
+ *              (console=ttyAMA0,115200n8 earlyprintk=pl011,0x10d0d000 vid=83)
+ *  - Memory:   512 MiB DDR @ 0x80000000
+ *                * 0x91000000..0x93000000  se_ddr_reserved  32 MiB (inherited,
+ *                  unified PON NPU SE-DDR window used by every ZWRT PON board)
+ *                * 0x9ce00000..0x9ee00000  woe_ddr_reserved 32 MiB (Wi-Fi WOE
+ *                  offload; OEM dmesg "[WOE] woe_config: band 0 buf addr ring
+ *                  phyaddr 9ce00000" .. last ring ~0x9e6b1300, i.e. this board
+ *                  places WOE at 0x9ce00000, NOT at the 0x93000000 used by
+ *                  F7615UV3b/G7615AV5)
+ *                * 0x9ff70000..0xa0000000  secmon_reserved 576 KiB
+ *                  (EL3 secure monitor, OEM cmdline patch=9ff70000)
+ *  - Flash:    256 MiB SPI-NAND on &spifc (128 KiB eraseblock). OEM stock
+ *              partition map (DTB node /part@256, matches /proc/mtd):
+ *                0x00000000..0x00300000  u-boot          3 MiB (RO)
+ *                0x00300000..0x00500000  others          2 MiB (RO)
+ *                0x00500000..0x00700000  parameter tags  2 MiB (RO, TAGH0201 +
+ *                                                       BOSA calibration blob)
+ *                0x00700000..0x00900000  wlan            2 MiB (RO, JFFS2 with
+ *                                                       192 KiB 0x7916 caldata)
+ *                0x00900000..0x01100000  usercfg         8 MiB (RO)
+ *                0x01100000..0x01700000  middle          6 MiB (RO)
+ *                0x01700000..0x03f00000  kernel1        40 MiB (active slot)
+ *                0x03f00000..0x06700000  kernel2        40 MiB (backup slot)
+ *                0x06700000..0x09900000  osgi1          50 MiB
+ *                0x09900000..0x0cb00000  osgi2          50 MiB
+ *                0x0cb00000..0x10000000  plugin_data    53 MiB
+ *              OEM additionally aliases rootfs1/rootfs2 onto the very same
+ *              kernel1/kernel2 ranges (JFFS2 rootfs inside the kernel slot,
+ *              root=/dev/mtdblock12). They are NOT declared here: two
+ *              fixed-partitions entries may not overlap, and ZWRT boots from
+ *              initramfs, so the nested rootfs needs no MTD mapping.
+ *              There is no top-of-flash BBT carveout on this board; the OEM
+ *              map ends exactly at 0x10000000.
+ *  - Ethernet: 1x 2.5GbE RTL8226B at MDIO0 PHY address 1 (OEM dmesg
+ *              "xmac0 type rlt8226, xmac_phy_id[0] 1", "mdio_sel=0") driven
+ *              directly by NPPT + XPCS0 + UNI SerDes 2500Base-X.
+ *              This is the SAME topology as F7005MV3 / F7015UV3b / F7615UV3b
+ *              (no ZX279201 companion bridge on SSP0: OEM dmesg contains no
+ *              zx279201/companion symbol and stock &ssp0 only carries a
+ *              rohm,dh2228fv laser driver that fails to probe).
+ *              3x 1GbE internal GE PHYs 0xb..0xd -> lan2..lan4.
+ *  - Upstream PON: XG-PON BOSA Semtech GN28L97 (OEM dmesg "GN28L97 found.",
+ *              "optical PN(0x28) = GN28L97") on the SoC I2C1 pads p0-8/p0-9
+ *              (gpio0.9 SCL / gpio0.10 SDA, stock i2c1-pins). PON TX
+ *              burst-enable pad is p2-2 (stock pon_plat_pins / pon_ben).
+ *  - USB:      Dual xHCI (&usb2 @ 0x15008000 and &usb3 @ 0x15010000)
+ *  - Wi-Fi:    MediaTek MT7916 Wi-Fi 6 DBDC on dual PCIe0/PCIe1 HIFs
+ *              (OEM /proc/iomem lists 0000:01:00.0 and 0001:01:00.0) with a
+ *              192 KiB 0x7916 caldata file inside the JFFS2 "wlan" partition,
+ *              extracted read-only by zte-wlan-caldata for mt76.
+ *  - Unadapted subsystems:
+ *              * Front-panel LEDs: this board wires LAN1..LAN4 to the
+ *                dedicated pinmux functions lan_led0..lan_led3 on p4-6..p4-9
+ *                (stock pinctrl) instead of plain GPIOs. ZWRT's ZX279133
+ *                pinctrl has no lan_led* group, and p4-2..p4-5 are PCIe
+ *                here, so the F7615UV3b gpio4.2..gpio4.5 LED nodes must NOT
+ *                be copied. No LED nodes are declared until the pinmux
+ *                function is available.
+ *              * Buttons: stock &keys / &key_maps carry no child nodes.
+ */
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include "zx279133-xgpon-onu.dtsi"
+
+/ {
+	model = "ZTE ZXHN F7615MV30";
+	compatible = "zte,f7615mv30", "zte,zxhn-f7615mv30", "zte,zx279133";
+
+	reserved-memory {
+		/*
+		 * Wi-Fi WOE offload window at the OEM base 0x9ce00000 (32 MiB).
+		 * Deliberately different from the 0x93000000 used by
+		 * F7615UV3b / G7615AV5; the inherited se_ddr_reserved stays at
+		 * 0x91000000 and does not overlap this range.
+		 */
+		woe_ddr_reserved: buffer@9ce00000 {
+			reg = <0x0 0x9ce00000 0x0 0x02000000>;
+			no-map;
+		};
+
+		/* EL3 Secure Monitor / PSCI resident region (OEM patch=9ff70000). */
+		secmon_reserved: buffer@9ff70000 {
+			reg = <0x0 0x9ff70000 0x0 0x00090000>;
+			no-map;
+		};
+	};
+
+	soc {
+		/*
+		 * Fallback hardware metadata for zte-pon-tools (vid=83 / 0x53).
+		 * The stock DTB bdinfo@0 only carries compatible/boot-mode, so
+		 * this is the board id ZWRT tools fall back to. Keep
+		 * vendor-neutral (no hardcoded optical_info_vendor) so BOSA
+		 * auto-detection in zte-pon-calibrate / zte-ponctl stays
+		 * authoritative.
+		 */
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_id = <0x53>;
+			board_info_name = "F7615MV30", "V1.0";
+			outerphy_desc_name = "", "phy_RTL8226", "";
+		};
+	};
+};
+
+/*
+ * Release p0-8/p0-9 from the inherited &pwm_pins: both pads belong to the
+ * optical BOSA management bus (stock i2c1-pins), and strict pinmux would
+ * otherwise lock them to PWM. p0-13 stays available for the CPU PWM
+ * regulator, exactly as on F7615UV3b.
+ */
+&pwm_pins {
+	pins = "p0-13";
+};
+
+/*
+ * Optical BOSA management bus on the SoC I2C1 pads p0-8 (gpio0.9 = SCL) /
+ * p0-9 (gpio0.10 = SDA), matching the stock i2c1-pins group and the OEM
+ * bspdriver optical bus (I2C1, adapter id 1, 0x50 EEPROM probe succeeded).
+ * Overriding &pon_i2c keeps the i2c0 / i2c-pon bus name auto-discovered by
+ * zte_find_pon_i2c_bus() and frees gpio0.8 for the 2.5G PHY reset line.
+ */
+&pon_i2c {
+	scl-gpios = <&gpio0 9 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	sda-gpios = <&gpio0 10 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+};
+
+&usb2 {
+	status = "okay";
+};
+
+&mdio0 {
+	/*
+	 * 2.5GbE PHY at MDIO0 address 1 (OEM "xmac_phy_id[0] 1", mdio_sel=0)
+	 * with bus-level active-low hardware reset on gpio0.8 (p0-7) - the same
+	 * line every ZTE F-series sibling (F7005MV3 / F7015UV3b / F7615UV3b)
+	 * uses. Realtek RTL8226B probes natively via Clause 45.
+	 */
+	reset-gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <50000>;
+	reset-post-delay-us = <300000>;
+
+	phy_25g: ethernet-phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x1>;
+	};
+};
+
+&mdio1 {
+	status = "disabled";
+};
+
+&nppt {
+	label = "lan1";
+	phy-handle = <&phy_25g>;
+};
+
+&direct_ge_ports {
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+/*
+ * BOSA laser TX power-down on gpio2.2 (active-low), the value used by every
+ * ZTE sibling board; this unit wires the PON burst-enable pad on p2-2
+ * (stock pon_plat_pins / pon_ben). No separate opsd-gpios pin is wired and
+ * no protocol is hardcoded here: zx279133-pon tracks optical loss via SerDes
+ * RX_LOS/sync and switches protocol dynamically via zte-pond / zte-ponctl.
+ */
+&pon_port {
+	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+};
+
+&spifc {
+	spi-max-frequency = <50000000>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		partitions-only;
+		spi-max-frequency = <50000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00300000>;
+				read-only;
+			};
+
+			partition@300000 {
+				label = "others";
+				reg = <0x00300000 0x00200000>;
+				read-only;
+			};
+
+			partition@500000 {
+				label = "parameter tags";
+				reg = <0x00500000 0x00200000>;
+				read-only;
+			};
+
+			partition@700000 {
+				label = "wlan";
+				reg = <0x00700000 0x00200000>;
+				read-only;
+			};
+
+			partition@900000 {
+				label = "usercfg";
+				reg = <0x00900000 0x00800000>;
+				read-only;
+			};
+
+			partition@1100000 {
+				label = "middle";
+				reg = <0x01100000 0x00600000>;
+				read-only;
+			};
+
+			/*
+			 * OEM A/B dual-slot layout (kernel1 active, kernel2
+			 * backup) followed by the two osgi slots and
+			 * plugin_data, covering the flash up to 0x10000000.
+			 * rootfs1/rootfs2 are nested JFFS2 filesystems inside
+			 * the kernel slots and are intentionally not mapped.
+			 * ZWRT boots this board from initramfs only, so no
+			 * partition here is ever written by the image build.
+			 */
+			partition@1700000 {
+				label = "kernel1";
+				reg = <0x01700000 0x02800000>;
+			};
+
+			partition@3f00000 {
+				label = "kernel2";
+				reg = <0x03f00000 0x02800000>;
+			};
+
+			partition@6700000 {
+				label = "osgi1";
+				reg = <0x06700000 0x03200000>;
+			};
+
+			partition@9900000 {
+				label = "osgi2";
+				reg = <0x09900000 0x03200000>;
+			};
+
+			partition@cb00000 {
+				label = "plugin_data";
+				reg = <0x0cb00000 0x03500000>;
+			};
+		};
+	};
+};
+
+&msi0 {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+};
+
+&msi1 {
+	status = "okay";
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&woe {
+	memory-region = <&woe_ddr_reserved>;
+	status = "okay";
+};
